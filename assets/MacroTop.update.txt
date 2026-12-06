@@ -1,0 +1,6 @@
+MacroTopUpdate=1
+Product=MacroTop
+Version=0.12.57
+Arch=x64
+Binary=MacroTop_0.12.57_x64.exe
+SHA256=d9cc8fd23642101003fc4c901656ca9d98706a9e0af0dbfb22432c5ae9aaf668

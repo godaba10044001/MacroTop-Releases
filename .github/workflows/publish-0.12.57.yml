@@ -1,0 +1,37 @@
+name: Publish MacroTop 0.12.57
+on:
+  push:
+    branches: [release/v0.12.57-staging]
+permissions:
+  contents: write
+concurrency:
+  group: macrotop-publish-v0-12-57
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish packaged Windows build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd assets
+          tag=v0.12.57
+          exe=MacroTop_0.12.57_x64.exe
+          expected=$(sed -n 's/^SHA256=//p' MacroTop.update.txt)
+          version=$(sed -n 's/^Version=//p' MacroTop.update.txt)
+          binary=$(sed -n 's/^Binary=//p' MacroTop.update.txt)
+          [[ "$version" == "0.12.57" && "$binary" == "$exe" && "$expected" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$expected" "$exe" | sha256sum --check
+          if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release view "$tag" --repo "$GH_REPO" --json isDraft --jq .isDraft | grep -qx true
+          else
+            gh release create "$tag" --draft --target main --title "매크로 탑 0.12.57" --notes-file MacroTop_Changes.txt --repo "$GH_REPO"
+          fi
+          gh release upload "$tag" MacroTop.update.txt MacroTop_Changes.txt MacroTop_History.txt "$exe" MacroTop_0.12.57_Portable.zip --clobber --repo "$GH_REPO"
+          gh release edit "$tag" --draft=false --latest --repo "$GH_REPO"

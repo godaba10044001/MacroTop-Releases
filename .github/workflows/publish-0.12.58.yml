@@ -1,0 +1,83 @@
+name: Verify and publish MacroTop 0.12.58
+on:
+  push:
+    branches: [release/v0.12.58-staging]
+permissions:
+  contents: read
+concurrency:
+  group: macrotop-publish-v0-12-58
+  cancel-in-progress: false
+jobs:
+  windows-smoke:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Launch the public x64 package on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = Join-Path $env:RUNNER_TEMP 'MacroTop-0.12.58-smoke'
+          Expand-Archive assets/MacroTop_0.12.58_Portable.zip -DestinationPath $folder
+          $exe = Join-Path $folder 'MacroTop.exe'
+          $demo = Join-Path $folder 'DemoTarget.exe'
+          $app = $null
+          $target = $null
+          function Wait-MainWindow($process, [string]$requiredTitle) {
+            $limit = [DateTime]::UtcNow.AddSeconds(30)
+            do {
+              $process.Refresh()
+              if ($process.HasExited) { throw "Process exited during startup with code $($process.ExitCode)" }
+              if ($process.MainWindowHandle -ne 0 -and $process.MainWindowTitle -like "*$requiredTitle*") {
+                return $process.MainWindowTitle
+              }
+              Start-Sleep -Milliseconds 250
+            } while ([DateTime]::UtcNow -lt $limit)
+            throw "No main window with the required title appeared. Last title: $($process.MainWindowTitle)"
+          }
+          try {
+            $sha = (Get-FileHash $exe -Algorithm SHA256).Hash
+            $manifest = Get-Content assets/MacroTop.update.txt
+            if ($manifest -notcontains ("SHA256=" + $sha.ToLowerInvariant()) -or $manifest -notcontains "Version=0.12.58") {
+              throw "Portable executable does not match the update manifest"
+            }
+            $app = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru
+            Write-Output ("MacroTop window: " + (Wait-MainWindow $app '0.12.58'))
+            $target = Start-Process -FilePath $demo -WorkingDirectory $folder -PassThru
+            Write-Output ("Demo target window: " + (Wait-MainWindow $target ''))
+          } finally {
+            foreach ($item in @($target, $app)) {
+              if ($null -ne $item -and !$item.HasExited) { Stop-Process -Id $item.Id -ErrorAction SilentlyContinue }
+            }
+          }
+  publish:
+    needs: windows-smoke
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish packaged Windows build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd assets
+          tag=v0.12.58
+          exe=MacroTop_0.12.58_x64.exe
+          unzip -p MacroTop_0.12.58_Portable.zip MacroTop.exe > "$exe"
+          expected=$(sed -n 's/^SHA256=//p' MacroTop.update.txt)
+          version=$(sed -n 's/^Version=//p' MacroTop.update.txt)
+          binary=$(sed -n 's/^Binary=//p' MacroTop.update.txt)
+          [[ "$version" == "0.12.58" && "$binary" == "$exe" && "$expected" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$expected" "$exe" | sha256sum --check
+          if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release view "$tag" --repo "$GH_REPO" --json isDraft --jq .isDraft | grep -qx true
+          else
+            gh release create "$tag" --draft --target main --title "매크로 탑 0.12.58" --notes-file MacroTop_Changes.txt --repo "$GH_REPO"
+          fi
+          gh release upload "$tag" MacroTop.update.txt MacroTop_Changes.txt MacroTop_History.txt "$exe" MacroTop_0.12.58_Portable.zip --clobber --repo "$GH_REPO"
+          gh release edit "$tag" --draft=false --latest --repo "$GH_REPO"
